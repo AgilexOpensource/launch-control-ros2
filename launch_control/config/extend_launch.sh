@@ -6,7 +6,6 @@
 # Field 2: command to run                      (required)
 # Field 3: save stdout/stderr logs             (optional, default true)
 # Field 4: rotate logs on each restart         (optional, default false)
-# Field 5: force kill with SIGKILL             (optional, default false)
 # -------------------------------------------------------------------------------
 ### 注册launch_control的扩展子进程参数配置文件。	--- 实时生效
 ### 需要将改该文件放在$HOME目录下
