@@ -6,6 +6,7 @@
 # Field 2: command to run                      (required)
 # Field 3: save stdout/stderr logs             (optional, default true)
 # Field 4: rotate logs on each restart         (optional, default false)
+# Field 5: force kill with SIGKILL             (optional, default false)
 # -------------------------------------------------------------------------------
 ### 注册launch_control的扩展子进程参数配置文件。	--- 实时生效
 ### 需要将改该文件放在$HOME目录下
@@ -16,6 +17,7 @@
 # 参数 2: 扩展子进程运行的命令		(必填)
 # 参数 3: 是否保存扩展子进程输出日志	(可不填，默认 true)
 # 参数 4: 日志是否叠加存储		(可不填，默认 false, 参数3为 'false' 时本参数值为false)
+# 参数 5: 是否强制kill进程		(可不填，默认 false)
 # -------------------------------------------------------------------------------
 # Examples:
 # "demo_talker", `ros2 run demo_nodes_cpp talker`
