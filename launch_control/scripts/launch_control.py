@@ -6,10 +6,10 @@ import rclpy
 from rclpy.node import Node
 from launch_control_msgs.msg import LaunchStatus
 from launch_control_msgs.srv import LaunchNode
-from launch_control_msgs.srv import LaunchNode_Request as launchNodeRequest
-from launch_control_msgs.srv import LaunchNode_Response as launchNodeResponse
+from launch_control_msgs.srv._launch_node import LaunchNode_Request as launchNodeRequest
+from launch_control_msgs.srv._launch_node import LaunchNode_Response as launchNodeResponse
 from launch_control_msgs.srv import SetEmpty
-from launch_control_msgs.srv import SetEmpty_Response as setEmptyResponse
+from launch_control_msgs.srv._set_empty import SetEmpty_Response as setEmptyResponse
 
 import os
 import time
