@@ -28,6 +28,16 @@ AUTO_LAUNCH_CONFIG_NAME = "auto_launch.sh"
 LOG_DIR = ""
 PROCESS_LOG_DIR = ""
 
+# These must be established before Python/ROS initialization, not hot-reloaded.
+STARTUP_ENV_KEYS = frozenset({
+    "user", "USER", "home", "HOME", "LOGNAME", "PATH", "PYTHONPATH",
+    "LD_LIBRARY_PATH", "AMENT_PREFIX_PATH", "CMAKE_PREFIX_PATH",
+    "COLCON_PREFIX_PATH", "LAUNCH_CONTROL_WS", "LAUNCH_CONTROL_SETUP",
+    "ROS_DOMAIN_ID", "ROS_LOCALHOST_ONLY", "RMW_IMPLEMENTATION",
+    "ROS_DISCOVERY_SERVER", "ROS_AUTOMATIC_DISCOVERY_RANGE", "ROS_STATIC_PEERS",
+    "CYCLONEDDS_URI", "FASTRTPS_DEFAULT_PROFILES_FILE", "FASTDDS_DEFAULT_PROFILES_FILE",
+})
+
 OP_TYPE = {
     "START": "start",
     "STOP": "stop",
@@ -546,6 +556,12 @@ class LaunchControlRosNode(Node):
                 line_list = line.split("=")
                 if len(line_list) == 2:
                     line_list[1] = line_list[1].replace('"', "")
+                    if line_list[0] in STARTUP_ENV_KEYS:
+                        write_launch_log_and_print(
+                            "Ignoring startup-only variable " + line_list[0]
+                            + " in robot_config.bash; configure it before startup and restart the manager."
+                        )
+                        continue
                     if line_list[0] in self.robot_config_dict and line_list[1] != self.robot_config_dict[line_list[0]]:
                         if first_log:
                             first_log = False
