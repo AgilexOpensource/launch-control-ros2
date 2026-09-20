@@ -336,7 +336,7 @@ class LaunchProcess:
         except psutil.NoSuchProcess:
             # 当前方案：跳过后代处理，继续走父进程的带超时退出流程。
             all_children = []
-            # bk 原方案：先清理状态，再无超时等待父进程，随后直接返回。
+            # 原方案：先清理状态，再无超时等待父进程，随后直接返回。
             # self.child.terminate()
             # self.reset()
             # self.child.wait()
