@@ -14,6 +14,7 @@ import psutil
 import rclpy
 from rclpy.node import Node
 from rclpy.executors import ExternalShutdownException
+from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 
 from launch_control_msgs.msg import LaunchStatus
 from launch_control_msgs.srv import LaunchNode
@@ -370,6 +371,7 @@ class LaunchControlRosNode(Node):
 
     def init_ros(self):
         self.launch_status_pub = self.create_publisher(LaunchStatus, "/launch_status", 10)
+        self.launch_diagnostic_pub = self.create_publisher(DiagnosticArray, "/launch_diagnostic", 10)
         self.launch_node_srv = self.create_service(LaunchNode, "/launch_control", self.handle_launch)
         self.get_extend_launch_info_srv = self.create_service(
             SetEmpty, "/get_extend_launch_info", self.handle_get_extend_launch_info
@@ -735,10 +737,20 @@ class LaunchControlRosNode(Node):
 
     def publish_status(self):
         msg = LaunchStatus()
+        diagnostic_msg = DiagnosticArray()
+        diagnostic_msg.header.stamp = self.get_clock().now().to_msg()
         for launch_id in self.extend_launch_dict.keys():
+            running = self.extend_launch_dict[launch_id].is_run()
             msg.launch_id_list.append(launch_id)
-            msg.launch_status.append(self.extend_launch_dict[launch_id].is_run())
+            msg.launch_status.append(running)
+            diagnostic_msg.status.append(
+                DiagnosticStatus(
+                    name=launch_id,
+                    values=[KeyValue(key="launch_status", value="true" if running else "false")],
+                )
+            )
         self.launch_status_pub.publish(msg)
+        self.launch_diagnostic_pub.publish(diagnostic_msg)
 
     def process(self):
         loop_rate = Rate(1)

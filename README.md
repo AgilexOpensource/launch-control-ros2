@@ -221,6 +221,18 @@ bool[] launch_status
 
 两个数组按下标对应，`true` 表示子进程仍在运行，不代表业务健康检查通过。
 
+同时发布 `/launch_diagnostic`，类型为 `diagnostic_msgs/msg/DiagnosticArray`，发布时机与 `/launch_status` 相同：
+
+- `header.stamp` 使用节点 ROS 时钟记录本次采样时间，`header.frame_id` 保持默认空字符串。
+- 每个 launch 对应一个 `DiagnosticStatus`，`name` 为 launch ID。
+- `values` 仅包含一项：`key` 为 `launch_status`，`value` 为字符串 `"true"` 或 `"false"`，不包含 PID。
+- `level`、`message`、`hardware_id` 保持默认值；默认 `level=0` 不表示业务健康检查通过。
+- 没有已注册 launch 时，仍发布带时间戳、`status` 为空数组的消息。
+
+```bash
+ros2 topic echo /launch_diagnostic
+```
+
 ## 日志
 
 日志根目录为运行用户的 `~/.agilex/log/`：
