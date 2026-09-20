@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: UTF-8 -*-
-VERSION = "ros2-20260915-1"
+VERSION = "ros2-20260920-1"
 
 import copy
 import os
 import re
 import shutil
+import signal
 import subprocess
 import threading
 import time
@@ -176,7 +177,7 @@ class ConfigInfo:
 
 class LaunchProcess:
     def __init__(self, log_name="default", cmd_raw=None,
-                 enable_output=True, multi_log_mode=False, force_kill=False, re_init=False):
+                 enable_output=True, multi_log_mode=False, check_status=True, force_kill=False, re_init=False):
         self.cmd_raw = self.cmd = cmd_raw
         self.args = None
         self.log_name = log_name
@@ -188,6 +189,7 @@ class LaunchProcess:
         self.run = False
         self.enable_output = enable_output
         self.multi_log_mode = enable_output and multi_log_mode
+        self.check_status = check_status
         self.force_kill = force_kill
         if not re_init:
             self.log_num = 0
@@ -222,6 +224,12 @@ class LaunchProcess:
     def get_multi_log_mode(self):
         return self.multi_log_mode
 
+    def set_check_status(self, data):
+        self.check_status = data
+
+    def get_check_status(self):
+        return self.check_status
+
     def set_force_kill(self, data):
         self.force_kill = data
 
@@ -237,8 +245,9 @@ class LaunchProcess:
         self.update_full_cmd()
 
     def change_launch_config(self, log_name="default", cmd_raw=None,
-                             enable_output=True, multi_log_mode=False, force_kill=False):
-        self.__init__(log_name, cmd_raw, enable_output, multi_log_mode, force_kill, True)
+                             enable_output=True, multi_log_mode=False, check_status=True, force_kill=False):
+        self.__init__(log_name, cmd_raw, enable_output, multi_log_mode,
+                      check_status, force_kill, re_init=True)
 
     def get_launch_config(self):
         return (
@@ -246,6 +255,7 @@ class LaunchProcess:
             + str(self.get_cmd_raw()) + ", "
             + bool2string(self.get_enable_output()) + ", "
             + bool2string(self.get_multi_log_mode()) + ", "
+            + bool2string(self.get_check_status()) + ", "
             + bool2string(self.get_force_kill())
         )
 
@@ -320,18 +330,52 @@ class LaunchProcess:
             self.erroutput_fp.close()
 
     def shutdown(self):
-        parent_process = psutil.Process(self.child.pid)
-        child_children = parent_process.children(recursive=True)
-        print(self.log_name)
-        for process in child_children:
-            if self.force_kill:
-                run_shell_command(f"kill -9 {process.pid}")
-            else:
-                process.terminate()
+        try:
+            parent_process = psutil.Process(self.child.pid)
+            all_children = parent_process.children(recursive=True)
+        except psutil.NoSuchProcess:
+            # 当前方案：跳过后代处理，继续走父进程的带超时退出流程。
+            all_children = []
+            # bk 原方案：先清理状态，再无超时等待父进程，随后直接返回。
+            # self.child.terminate()
+            # self.reset()
+            # self.child.wait()
+            # return True
 
-        self.child.terminate()
+        print(self.log_name)
+
+        sig = signal.SIGKILL if self.force_kill else signal.SIGINT
+
+        for process in reversed(all_children):
+            try:
+                process.send_signal(sig)
+            except (psutil.NoSuchProcess, ProcessLookupError, OSError):
+                pass
+
+        try:
+            self.child.send_signal(sig)
+        except (ProcessLookupError, OSError):
+            pass
+
+        gone, alive = psutil.wait_procs(all_children, timeout=5)
+
+        for process in alive:
+            try:
+                print(f"force kill pid={process.pid} name={process.name()}")
+                process.kill()
+            except (psutil.NoSuchProcess, ProcessLookupError, OSError):
+                pass
+        if alive:
+            psutil.wait_procs(alive, timeout=3)
+
+        try:
+            self.child.terminate()
+            self.child.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            print(f"force kill main child pid={self.child.pid}")
+            self.child.kill()
+            self.child.wait(timeout=3)
         self.reset()
-        self.child.wait()
         return True
 
     def start(self):
@@ -552,33 +596,32 @@ class LaunchControlRosNode(Node):
                 enable_output = string2bool(line_list[2])
             multi_log_mode = False
             if len(line_list) > 3:
-                # 之前是data_list[i]，现在改成line_list[3]，因为line_list[3]才是多日志模式的配置项
                 multi_log_mode = enable_output and string2bool(line_list[3])
-            force_kill = False
-            if len(line_list) > 4:
-                force_kill = string2bool(line_list[4])
+            check_status = string2bool(line_list[4]) if len(line_list) > 4 else True
+            force_kill = string2bool(line_list[5]) if len(line_list) > 5 else False
 
             if self.add_extend_id(launch_id):
                 if launch_id not in self.extend_launch_dict:
                     self.extend_launch_dict[launch_id] = LaunchProcess(
-                        launch_id, cmd_list, enable_output, multi_log_mode, force_kill
+                        launch_id, cmd_list, enable_output, multi_log_mode, check_status, force_kill
                     )
                 else:
                     flag1 = is_new_command(self.extend_launch_dict[launch_id].get_cmd_raw(), cmd_list)
                     flag2 = self.extend_launch_dict[launch_id].get_enable_output() != enable_output
                     flag3 = self.extend_launch_dict[launch_id].get_multi_log_mode() != multi_log_mode
-                    flag4 = self.extend_launch_dict[launch_id].get_force_kill() != force_kill
-                    if flag1 or flag2 or flag3 or flag4:
+                    flag4 = self.extend_launch_dict[launch_id].get_check_status() != check_status
+                    flag5 = self.extend_launch_dict[launch_id].get_force_kill() != force_kill
+                    if flag1 or flag2 or flag3 or flag4 or flag5:
                         msg = (
                             "change from: " + self.extend_launch_dict[launch_id].get_launch_config() + "\n"
                             + bool2int2string(flag1) + bool2int2string(flag2)
-                            + bool2int2string(flag3) + bool2int2string(flag4)
+                            + bool2int2string(flag3) + bool2int2string(flag4) + bool2int2string(flag5)
                         )
                         run_flag = self.extend_launch_dict[launch_id].is_run()
                         if run_flag:
                             self.extend_launch_dict[launch_id].shutdown()
                         self.extend_launch_dict[launch_id].change_launch_config(
-                            launch_id, cmd_list, enable_output, multi_log_mode, force_kill
+                            launch_id, cmd_list, enable_output, multi_log_mode, check_status, force_kill
                         )
                         msg += "      to: " + self.extend_launch_dict[launch_id].get_launch_config()
                         if run_flag:
@@ -740,7 +783,8 @@ class LaunchControlRosNode(Node):
         diagnostic_msg = DiagnosticArray()
         diagnostic_msg.header.stamp = self.get_clock().now().to_msg()
         for launch_id in self.extend_launch_dict.keys():
-            running = self.extend_launch_dict[launch_id].is_run()
+            process = self.extend_launch_dict[launch_id]
+            running = process.is_run() or not process.get_check_status()
             msg.launch_id_list.append(launch_id)
             msg.launch_status.append(running)
             diagnostic_msg.status.append(

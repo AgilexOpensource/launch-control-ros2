@@ -129,20 +129,27 @@ ros2 service call /launch_control launch_control_msgs/srv/LaunchNode \
 每行格式如下，虽然扩展名是 `.sh`，但这是管理器解析的数据文件，不能作为 shell 脚本执行或 source：
 
 ```text
-"进程ID", `命令 参数`, 保存日志, 轮换日志, 强制结束后代进程
+"进程ID", `命令 参数`, 保存日志, 轮换日志, 检查运行状态, 强制结束进程树
 ```
 
 - 第 1 项：唯一进程 ID，建议使用小写字母、数字和下划线，服务调用时必须匹配。不要使用内置 ID `close_all`。
 - 第 2 项：可执行命令及参数。
 - 第 3 项：是否将标准输出和错误输出保存到文件，默认 `true`；`false` 时继承管理器输出。
 - 第 4 项：每次重新启动是否保留上一份日志，默认 `false`。设为 `true` 后旧日志加数字后缀；`false` 会覆盖本次管理器会话内该进程的同名日志。第 3 项为 `false` 时不启用轮换。
-- 第 5 项：停止时是否向后代进程发送 `SIGKILL`，默认 `false`。父进程仍使用 terminate；默认对后代进程也使用 terminate。
+- 第 5 项：是否检查运行状态（`check_status`），默认 `true`。设为 `false` 时，两个状态话题均将该条目报告为 `true`；实际启动、停止和异常退出检查仍依据真实进程状态。
+- 第 6 项：停止时是否立即向父进程及后代进程发送 `SIGKILL`（`force_kill`），默认 `false`。默认先发送 `SIGINT`，等待后代进程退出，超时后强杀；父进程也有超时强杀处理。
 
 布尔值推荐统一写为 `true` 或 `false`。例如，已安装相应演示包时可注册：
 
 ```text
-"demo_talker", `ros2 run demo_nodes_cpp talker`, true, true, false
-"demo_listener", `ros2 run demo_nodes_py listener`, true, false, false
+"demo_talker", `ros2 run demo_nodes_cpp talker`, true, true, true, false
+"demo_listener", `ros2 run demo_nodes_py listener`, true, false, true, false
+```
+
+迁移旧配置时，请将原第五项 `force_kill` 移至第六项，并在第五项补上 `true`。`bk` 的五项配置可直接使用；`open_piper` 不再按名称自动强杀，需要显式配置第六项，例如：
+
+```text
+"open_piper", `/bin/bash /绝对路径/start_piper.sh`, true, false, true, true
 ```
 
 解析器按逗号分字段、按空格分命令参数，并移除双引号、反引号和方括号；`#` 后的内容视为注释。它不执行 shell 展开，不支持直接在命令中使用 `$VAR`、`~`、管道、重定向、`&&` 或需要引号保护的空格参数。复杂启动过程应写成独立脚本，再注册 `/bin/bash /绝对路径/start_camera.sh`。
@@ -315,7 +322,7 @@ ros2 interface show launch_control_msgs/srv/LaunchNode
 
 ### 停止请求长时间没有返回
 
-默认停止发送终止信号后等待父进程退出，没有等待超时。检查业务程序是否正确处理终止信号。第 5 个配置项仅改变后代进程的结束方式，并不提供父进程强杀超时机制。
+默认向后代进程（逆序）和父进程发送 `SIGINT`，等待后代进程最多 5 秒，强杀残留后再等待最多 3 秒；随后向父进程发送 `SIGTERM` 并等待最多 5 秒，超时强杀后再等待最多 3 秒。第 6 项设为 `true` 时，首轮信号改为 `SIGKILL`。停止服务调用在等待期间会阻塞，需结合业务程序验证退出行为。
 
 ## 维护说明
 
