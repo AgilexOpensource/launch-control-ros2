@@ -484,8 +484,13 @@ class LaunchControlRosNode(Node):
                     robot_config_description = " #" + des_list[1]
                 else:
                     robot_config_description = ""
-                while len(des_list[0]) == des_list[0].rfind(" ") + 1:
-                    des_list[0] = des_list[0][0:len(des_list[0]) - 1]
+                # 修复了一个bug：如果配置文件中有一行只有空格/多个空格/空格加注释#，
+                # 那么des_list[0]会是空字符串，rstrip(" ")之后还是空字符串，
+                # 这样就会导致后续的line_list[0]和line_list[1]访问越界。
+                # 现在加了一个判断，如果des_list[0]是空字符串，就直接continue跳过这一行。
+                des_list[0] = des_list[0].rstrip(" ")
+                if not des_list[0]:
+                    continue
                 line = des_list[0][des_list[0].rfind(" ") + 1:]
                 line_list = line.split("=")
                 if len(line_list) == 2:
@@ -545,6 +550,7 @@ class LaunchControlRosNode(Node):
                 enable_output = string2bool(line_list[2])
             multi_log_mode = False
             if len(line_list) > 3:
+                # 之前是data_list[i]，现在改成line_list[3]，因为line_list[3]才是多日志模式的配置项
                 multi_log_mode = enable_output and string2bool(line_list[3])
             force_kill = False
             if len(line_list) > 4:
