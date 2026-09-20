@@ -282,25 +282,30 @@ class LaunchProcess:
     def launch(self):
         if self.is_not_run() and not self.load:
             self.load = True
-            if self.enable_output:
-                self.stdout_log_path = PROCESS_LOG_DIR + "/" + self.log_name + "-stdout.log"
-                self.errout_log_path = PROCESS_LOG_DIR + "/" + self.log_name + "-stderr.log"
-            if self.multi_log_mode:
-                if self.log_num > 0:
-                    rename_file(self.stdout_log_path, self.stdout_log_path + "." + str(self.log_num))
-                    rename_file(self.errout_log_path, self.errout_log_path + "." + str(self.log_num))
-                self.log_num += 1
-            if self.stdout_log_path is not None:
-                self.stdoutput_fp = open(self.stdout_log_path, "w+")
-            if self.errout_log_path is not None:
-                self.erroutput_fp = open(self.errout_log_path, "w+")
-            self.child = subprocess.Popen(
-                self.cmd,
-                stdin=None,
-                stdout=self.stdoutput_fp,
-                stderr=self.erroutput_fp,
-                universal_newlines=True,
-            )
+            try:
+                if self.enable_output:
+                    self.stdout_log_path = PROCESS_LOG_DIR + "/" + self.log_name + "-stdout.log"
+                    self.errout_log_path = PROCESS_LOG_DIR + "/" + self.log_name + "-stderr.log"
+                if self.multi_log_mode:
+                    if self.log_num > 0:
+                        rename_file(self.stdout_log_path, self.stdout_log_path + "." + str(self.log_num))
+                        rename_file(self.errout_log_path, self.errout_log_path + "." + str(self.log_num))
+                    self.log_num += 1
+                if self.stdout_log_path is not None:
+                    self.stdoutput_fp = open(self.stdout_log_path, "w+")
+                if self.errout_log_path is not None:
+                    self.erroutput_fp = open(self.errout_log_path, "w+")
+                self.child = subprocess.Popen(
+                    self.cmd,
+                    stdin=None,
+                    stdout=self.stdoutput_fp,
+                    stderr=self.erroutput_fp,
+                    universal_newlines=True,
+                )
+            except (OSError, ValueError) as exc:
+                self.reset()
+                write_launch_log_and_print(f"start '{self.log_name}' failed: {exc}")
+                return False
             self.exist = True
             self.run = True
             self.load = False
@@ -718,9 +723,8 @@ class LaunchControlRosNode(Node):
         if req.launch_id in self.extend_launch_dict:
             if req.launch_op == OP_TYPE["START"]:
                 if self.extend_launch_dict[req.launch_id].is_not_run():
-                    self.extend_launch_dict[req.launch_id].launch()
-                    res.success = True
-                    res.message = "Todo1"
+                    res.success = self.extend_launch_dict[req.launch_id].launch()
+                    res.message = "Todo1" if res.success else f"start '{req.launch_id}' failed."
                 else:
                     res.success = False
                     res.message = "Todo3"
@@ -735,9 +739,8 @@ class LaunchControlRosNode(Node):
             elif req.launch_op == OP_TYPE["RESTART"]:
                 self.extend_launch_dict[req.launch_id].stop()
                 time.sleep(3)
-                self.extend_launch_dict[req.launch_id].launch()
-                res.success = True
-                res.message = "Todo1"
+                res.success = self.extend_launch_dict[req.launch_id].launch()
+                res.message = "Todo1" if res.success else f"restart '{req.launch_id}' failed."
             else:
                 res.success = False
                 res.message = "Todo4"
