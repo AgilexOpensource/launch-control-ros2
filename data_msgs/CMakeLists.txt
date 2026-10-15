@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.8)
-project(launch_control_msgs)
+project(data_msgs)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release)
