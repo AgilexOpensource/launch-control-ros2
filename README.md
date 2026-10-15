@@ -26,7 +26,7 @@
 - `colcon`、`ament_cmake`、`rclpy`、`launch_ros`、ROS 接口生成工具及 Python `psutil`。
 - 被管理程序及其依赖需要另外安装或编译，并在启动管理器前加载对应环境。
 
-本文默认工作空间为 `/home/agilex/develop/launch_control/launch_control_ws`。部署到其他路径时，请同步替换命令和服务配置中的路径。
+本文命令中的工作空间路径仅为示例，执行时进入自己的工作空间。新生成的 service 和 run.sh 会在编译时填入安装路径，无需手动修改服务文件。
 
 ## 目录结构
 
@@ -167,6 +167,8 @@ export RCUTILS_LOGGING_USE_STDOUT=1
 
 此文件同样由简单解析器读取，不是完整 Bash：只使用简单的 `export KEY=value`，避免含空格、额外等号、变量引用或命令替换的值；不要在这里写 `source`。删除配置行不会清除已载入的环境变量，需要重启管理器。ROS 工作空间环境应在启动管理器前 source，或由子进程的独立启动脚本加载。
 
+身份/目录变量（`user/USER/home/HOME/LOGNAME`）、路径变量（`PATH/PYTHONPATH/LD_LIBRARY_PATH/AMENT_PREFIX_PATH/CMAKE_PREFIX_PATH/COLCON_PREFIX_PATH`）、工作空间变量（`LAUNCH_CONTROL_WS/LAUNCH_CONTROL_SETUP`）和已列入代码 `STARTUP_ENV_KEYS` 的 ROS/DDS 初始化变量不允许从此文件加载，发现后记录提示并跳过。它们必须在启动前配置，变更后重启管理器，避免管理器与子进程使用不一致的环境。普通业务变量仍按原规则更新；删除行仍需重启才能清除旧值。
+
 ### `~/auto_launch.sh`：启动时执行操作
 
 ```text
@@ -258,36 +260,125 @@ tail -f ~/.agilex/log/latest/demo_sleep-stderr.log
 
 ## 开机启动
 
-建议使用带运行用户和工作空间环境配置的 `launch_control.env.service` 模板。先完成编译、用户配置和前台验证，然后安装：
+推荐部署 **编译后生成的 service**，它直接调用安装后的 `run.sh`。源码中的两份旧 service 和 `shell/run.sh` 保留供对照，不用于下面的新部署流程。
+
+### 编译时生成路径和运行用户
+
+以普通用户进入工作空间，执行：
 
 ```bash
-cd /home/agilex/develop/launch_control/launch_control_ws
-sudo install -m 644 \
-  src/launch-control-ros2/launch_control/service/launch_control.env.service \
-  /etc/systemd/system/launch_control.service
-sudo systemctl edit --full launch_control.service
+source /opt/ros/humble/setup.bash
+colcon build --packages-select launch_control_msgs launch_control
+source install/setup.bash
 ```
 
-检查 `User=agilex` 和 `Environment=LAUNCH_CONTROL_WS=...` 是否匹配部署机器。可选的 `/etc/default/launch_control` 支持覆盖 `LAUNCH_CONTROL_WS` 等环境配置。
+CMake 配置阶段生成入口，colcon 安装阶段将其安装到：
 
-当前 `run.sh` 会从 `/etc/passwd` 读取 UID 1000 对应的用户和 home，因此非默认用户部署还需要调整该脚本的用户目录逻辑，不能只修改服务的 `User`。脚本也包含本机工作空间的硬编码回退路径。另一份 `launch_control.service` 模板没有指定 `User`，不建议直接照搬。
+- `<包安装前缀>/lib/launch_control/run.sh`
+- `<包安装前缀>/share/launch_control/service/generated/launch_control.service`
 
-服务入口会加载管理器工作空间；业务工作空间的环境可在各子进程启动脚本中加载。`run.sh` 中自动复制配置模板的代码目前被注释，仍需手动初始化配置。
+service 的 `User=` 默认是首次配置时执行编译的用户。不要使用 `sudo colcon build`，否则默认用户可能成为 root。用户名和 setup 路径保存在 CMake 缓存中；切换构建用户、安装布局或路径后，应清理缓存重新配置，或显式传入参数：
 
 ```bash
+colcon build --packages-select launch_control_msgs launch_control --cmake-clean-cache \
+  --cmake-args -DLAUNCH_CONTROL_SERVICE_USER=agilex
+```
+
+默认支持 colcon 普通隔离安装（`install/launch_control`）和 `--merge-install`（`install`）：按安装前缀最后一级是否为包名识别布局。非标准目录或合并安装目录恰好叫 `launch_control` 时，必须显式指定工作空间 setup：
+
+```bash
+colcon build --packages-select launch_control_msgs launch_control --cmake-args \
+  -DLAUNCH_CONTROL_SERVICE_USER=agilex \
+  -DLAUNCH_CONTROL_SETUP=/absolute/workspace/install/setup.bash
+```
+
+`setup.bash` 在整个构建结束后生成，因此 CMake 不要求它在首次配置时已存在；入口会在启动时检查。生成文件使用绝对路径，移动工作空间后必须重新构建并重新拷贝 service。特殊路径字符会在配置阶段被拒绝；建议使用常规目录名。
+
+<!-- 旧说明保留：
+入口每次加载指定 setup，并直接执行同一安装前缀中的节点，避免误启动其他工作空间的同名包。业务工作空间仍需在各业务启动脚本中加载。
+-->
+入口每次加载指定 setup，并检查 `ros2 pkg prefix launch_control` 是否匹配编译时的安装前缀，发现其他同名部署时直接报错。默认通过 `ros2 run` 启动，支持显式 `run` 和 `launch` 两种模式：
+
+```bash
+LAUNCH_CONTROL_PREFIX="$(ros2 pkg prefix launch_control)"
+# 默认模式，也支持直接追加 --ros-args 等节点参数
+"$LAUNCH_CONTROL_PREFIX/lib/launch_control/run.sh"
+"$LAUNCH_CONTROL_PREFIX/lib/launch_control/run.sh" run --ros-args -r __node:=launch_control_node
+# launch 模式：参数原样转交 ros2 launch；此命令只展示参数，不启动节点
+"$LAUNCH_CONTROL_PREFIX/lib/launch_control/run.sh" launch --show-args
+```
+
+不带 `--show-args` 时，launch 模式启动包内 `launch_control.launch.py`。两种模式均不创建或覆盖小写 `user/home`，由 Python 原有逻辑选择环境变量。业务工作空间仍需在各业务启动脚本中加载。
+
+### 配置目录与兼容行为
+
+正常使用普通用户运行且不覆盖身份变量时，从服务运行用户的主目录读取三个配置文件，日志写入其 `.agilex/log/`。systemd 的 `User=` 确定实际身份，`USER/HOME` 由运行环境提供，入口不再自行设置小写变量。
+
+Python 保留原来的选择顺序：小写 `user/home` 优先，其次为非 root 的 `USER/HOME`，最后回退到 `agilex` 和 `/home/agilex`。因此不建议使用 root 启动。选中的 home 必须为已存在的非空绝对目录。节点初始化后仍按旧逻辑同步大小写变量。日志不再自动执行 `chown 1000:1000`；旧日志权限不匹配时需在部署阶段处理。
+
+已有小写环境变量 `home`、`user` 继续兼容， 优先级保持不变，Python 识别逻辑未修改。但正常部署无需设置 `USER/user/HOME/home`。建议 `/etc/default/launch_control` 仅配置启动前需要的 ROS/业务环境，例如：
+
+```ini
+# home=/home/agilex
+# user=agilex
+ROS_DOMAIN_ID=0
+```
+
+此文件是 systemd 的环境赋值文件，不是 Bash 脚本，不写 `export` 或 `source`。修改它后重启服务才生效。若显式覆盖 `home`，它还会改变子进程继承的 HOME，但不会改变 `WorkingDirectory=~` 对应的实际用户主目录；业务命令应使用绝对路径。
+
+这些变量不会改变进程的实际系统身份；身份由 service 的 `User=` 决定。生成入口不使用 `LAUNCH_CONTROL_WS` 切换路径，变更路径需重新生成。保留的旧 `.env.service` 仍使用原来的工作空间覆盖方式。
+
+仅切换实际运行用户无需重新编译。使用 `sudo systemctl edit launch_control.service` 添加：
+
+```ini
+[Service]
+User=robot
+```
+
+然后执行 `sudo systemctl daemon-reload` 和 `sudo systemctl restart launch_control.service`。新账号必须能访问当前安装路径，并已准备配置和设备权限；清除环境文件中不再需要的旧用户/目录覆盖。运行身份变化不会自动切换到另一份程序。
+
+如需服务改用 launch 模式，同样通过 drop-in 覆盖 `ExecStart`（替换为生成 service 中的真实路径）：
+
+```ini
+[Service]
+ExecStart=
+ExecStart="/absolute/install/launch_control/lib/launch_control/run.sh" launch
+```
+
+旧两份 service 仅保留作参考：它们仍指向安装位置的 run.sh，该位置已更新为新入口，所以旧文件不代表旧行为快照。尤其旧普通 service 未指定 `User`，不要用于新的部署。
+
+编译不会自动创建或覆盖用户配置。请在服务运行用户的终端中初始化（若指定了 `home`，将下面的 `$HOME` 换成该目录）：
+
+```bash
+source install/setup.bash
+LAUNCH_CONTROL_PREFIX="$(ros2 pkg prefix launch_control)"
+cp -n "$LAUNCH_CONTROL_PREFIX/share/launch_control/config/robot_config.bash" "$HOME/robot_config.bash"
+cp -n "$LAUNCH_CONTROL_PREFIX/share/launch_control/config/extend_launch.sh" "$HOME/extend_launch.sh"
+cp -n "$LAUNCH_CONTROL_PREFIX/share/launch_control/config/auto_launch.sh" "$HOME/auto_launch.sh"
+```
+
+### 拷贝生成的服务并启用自启
+
+先完成配置和前台验证，停止前台管理器，避免同时运行两个实例：
+
+```bash
+source install/setup.bash
+LAUNCH_CONTROL_PREFIX="$(ros2 pkg prefix launch_control)"
+cat "$LAUNCH_CONTROL_PREFIX/share/launch_control/service/generated/launch_control.service"
+sudo install -m 644 \
+  "$LAUNCH_CONTROL_PREFIX/share/launch_control/service/generated/launch_control.service" \
+  /etc/systemd/system/launch_control.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now launch_control.service
 systemctl status launch_control.service
 journalctl -u launch_control.service -f
 ```
 
-启用服务前先停止前台管理器。该模板的 `Restart=always` 只负责重启管理器，不负责重启单独退出的业务子进程。
+若服务已经运行，更新部署后还需 `sudo systemctl restart launch_control.service`；`enable --now` 不会重启已运行的实例。`Restart=always` 仅重启管理器，不负责重启单独退出的业务子进程。
 
-停止并取消开机启动：
+停止并取消自启：
 
 ```bash
-ros2 service call /launch_control launch_control_msgs/srv/LaunchNode \
-  '{launch_id: close_all, launch_op: start}'
 sudo systemctl disable --now launch_control.service
 ```
 
