@@ -294,9 +294,6 @@ colcon build --packages-select launch_control_msgs launch_control --cmake-args \
 
 `setup.bash` 在整个构建结束后生成，因此 CMake 不要求它在首次配置时已存在；入口会在启动时检查。生成文件使用绝对路径，移动工作空间后必须重新构建并重新拷贝 service。特殊路径字符会在配置阶段被拒绝；建议使用常规目录名。
 
-<!-- 旧说明保留：
-入口每次加载指定 setup，并直接执行同一安装前缀中的节点，避免误启动其他工作空间的同名包。业务工作空间仍需在各业务启动脚本中加载。
--->
 入口每次加载指定 setup，并检查 `ros2 pkg prefix launch_control` 是否匹配编译时的安装前缀，发现其他同名部署时直接报错。默认通过 `ros2 run` 启动，支持显式 `run` 和 `launch` 两种模式：
 
 ```bash
