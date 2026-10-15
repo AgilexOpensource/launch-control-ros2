@@ -10,7 +10,8 @@
   <buildtool_depend>ament_cmake</buildtool_depend>
 
   <depend>rclpy</depend>
-  <depend>data_msgs</depend>
+  <exec_depend>diagnostic_msgs</exec_depend>
+  <depend>launch_control_msgs</depend>
   <exec_depend>launch_ros</exec_depend>
   <exec_depend>python3-psutil</exec_depend>
 

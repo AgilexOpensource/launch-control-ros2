@@ -6,7 +6,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 find_package(ament_cmake REQUIRED)
-find_package(data_msgs REQUIRED)
+find_package(launch_control_msgs REQUIRED)
 
 install(PROGRAMS
   scripts/launch_control.py
