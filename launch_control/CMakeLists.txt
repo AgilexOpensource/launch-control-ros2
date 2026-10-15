@@ -13,10 +13,14 @@ install(PROGRAMS
   DESTINATION lib/${PROJECT_NAME}
 )
 
-install(PROGRAMS
-  shell/run.sh
-  DESTINATION lib/${PROJECT_NAME}
-)
+# BEGIN legacy installation (kept for comparison)
+# install(PROGRAMS
+#   shell/run.sh
+#   DESTINATION lib/${PROJECT_NAME}
+# )
+# END legacy installation
+# New implementation: generate the installed entry point and deployment unit.
+include(cmake/generate_service.cmake)
 
 install(DIRECTORY launch
   DESTINATION share/${PROJECT_NAME}

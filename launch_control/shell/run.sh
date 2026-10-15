@@ -6,6 +6,7 @@ export user=$(awk -F: '$3==1000{print $1}' /etc/passwd)
 
 echo "home: $home"
 echo "HOME: $HOME"
+echo "USER: $USER"
 echo "user: $user"
 
 export pkg_ws_path="/home/agilex/develop/launch_control/launch_control_ws"

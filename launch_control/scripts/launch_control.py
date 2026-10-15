@@ -113,7 +113,9 @@ def run_shell_command(cmd="", enable_error_output=True):
 
 def get_file_size(path):
     if os.path.exists(path):
+        # Previous shell-based size lookup:
         return int(run_shell_command("du -sb " + path).split()[0])
+        # return int(subprocess.check_output(["du", "-sb", "--", path], text=True).split()[0])
     print("cannot get '%s' size: No such file or directory" % path)
     return 0
 
@@ -457,6 +459,9 @@ class LaunchControlRosNode(Node):
             self.home = os.environ["HOME"]
         else:
             self.home = "/home/agilex"
+        # Preserve legacy precedence/fallbacks, but reject unusable directories.
+        if not self.home or not os.path.isabs(self.home) or not os.path.isdir(self.home):
+            raise ValueError("home/HOME must select an existing absolute directory: " + repr(self.home))
         os.environ["home"] = os.environ["HOME"] = self.home
 
     def init_log(self):
@@ -465,7 +470,9 @@ class LaunchControlRosNode(Node):
 
         global LOG_DIR, PROCESS_LOG_DIR
         LOG_DIR = os.path.join(self.home, ".agilex/log")
-        run_shell_command(f"chown -R 1000:1000 {LOG_DIR}", False)
+        # Previous ownership override (kept for comparison):
+        # run_shell_command(f"chown -R 1000:1000 {LOG_DIR}", False)
+        # Logs belong to the runtime account; migrate old logs at deployment.
         process_log_dir_name = time.strftime("%Y-%m-%d_%H-%M-%S", start_time)
         PROCESS_LOG_DIR = os.path.join(LOG_DIR, process_log_dir_name)
         print(f"log_dir: {PROCESS_LOG_DIR}")
@@ -474,7 +481,10 @@ class LaunchControlRosNode(Node):
         latest_path = os.path.join(LOG_DIR, "latest")
         if os.path.islink(latest_path):
             os.remove(latest_path)
-        run_shell_command("ln -s '" + PROCESS_LOG_DIR + "' " + latest_path)
+        # Previous shell-based link creation:
+        # 如果创建符号链接有问题，使用该行代码替换下面的os.symlink()，但是需要注意，ln命令在不同的系统上可能有不同的行为。
+        # run_shell_command("ln -s '" + PROCESS_LOG_DIR + "' " + latest_path)
+        os.symlink(PROCESS_LOG_DIR, latest_path)
         launch_log_path = LOG_DIR + "/" + LAUNCH_LOG_NAME
         if os.path.exists(launch_log_path):
             if get_file_size(launch_log_path) > 100 * 1024 * 1024:
