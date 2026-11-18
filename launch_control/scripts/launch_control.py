@@ -196,6 +196,103 @@ def parse_shutdown_timeout(value):
     return timeout
 
 
+_AUTO_RETRY_BOOLS = {"true": True, "True": True, "false": False, "False": False}
+_AUTO_RETRY_OPS = frozenset(("start", "restart"))
+
+
+def parse_auto_launch_retry(fields):
+    # 返回 (check_running, retry_limit, interval, error)。非法时次数按 0 处理。
+    check_running = True
+    if len(fields) > 2 and fields[2] != "":
+        if fields[2] not in _AUTO_RETRY_BOOLS:
+            return True, 0, None, f"invalid auto retry check '{fields[2]}'"
+        check_running = _AUTO_RETRY_BOOLS[fields[2]]
+    retry_limit = 0
+    if len(fields) > 3 and fields[3] != "":
+        if re.fullmatch(r"-?\d+", fields[3]) is None:
+            return check_running, 0, None, f"invalid auto retry count '{fields[3]}'"
+        retry_limit = int(fields[3])
+        if retry_limit < -1:
+            return check_running, 0, None, f"invalid auto retry count '{fields[3]}'"
+    if retry_limit == 0:
+        return check_running, 0, None, None
+    if len(fields) < 5 or fields[4] == "":
+        return check_running, 0, None, "auto retry interval is required"
+    try:
+        interval = float(fields[4])
+    except ValueError:
+        return check_running, 0, None, f"invalid auto retry interval '{fields[4]}'"
+    if not math.isfinite(interval) or interval <= 0:
+        return check_running, 0, None, f"invalid auto retry interval '{fields[4]}'"
+    return check_running, retry_limit, interval, None
+
+
+def parse_auto_launch_line(fields, close_all_id="close_all"):
+    launch_id = fields[0]
+    op_type = fields[1]
+    parsed = {"launch_id": launch_id, "op": op_type, "retry": None, "message": None}
+    if op_type not in _AUTO_RETRY_OPS or launch_id == close_all_id:
+        if len(fields) > 2:
+            parsed["message"] = f"ignore auto retry fields for '{launch_id}' {op_type}"
+        return parsed
+    check_running, retry_limit, interval, error = parse_auto_launch_retry(fields)
+    if error:
+        parsed["message"] = f"invalid auto retry for '{launch_id}': {error}"
+        return parsed
+    if retry_limit != 0:
+        parsed["retry"] = (check_running, retry_limit, interval)
+    return parsed
+
+
+class AutoRetryPolicy:
+    def __init__(self, launch_id, check_running, retry_limit, interval, started_at):
+        self.launch_id = launch_id
+        self.check_running = check_running
+        self.retry_limit = retry_limit
+        self.interval = interval
+        self.used = 0
+        self.armed = True
+        # 检测模式下等进程停下再计时；不检测时从首次操作后开始按间隔重试。
+        self.next_at = None if check_running else started_at + interval
+
+
+def advance_auto_retry(policy, process, now):
+    if not policy.armed:
+        return
+    if policy.check_running:
+        if process.is_run():
+            policy.next_at = None
+            return
+        if policy.next_at is None:
+            policy.next_at = now + policy.interval
+            return
+        if now < policy.next_at:
+            return
+        policy.next_at = None
+        _perform_auto_retry(policy, process, restart_running=False)
+        return
+    if now < policy.next_at:
+        return
+    _perform_auto_retry(policy, process, restart_running=True)
+    if policy.armed:
+        policy.next_at = now + policy.interval
+
+
+def _perform_auto_retry(policy, process, restart_running):
+    policy.used += 1
+    write_launch_log_and_print(
+        f"[retry] [{policy.launch_id}] {policy.used}/{policy.retry_limit}"
+    )
+    if restart_running and process.is_run():
+        process.stop()
+    process.launch()
+    if policy.retry_limit >= 0 and policy.used >= policy.retry_limit:
+        policy.armed = False
+        write_launch_log_and_print(
+            f"[retry] [{policy.launch_id}] reached {policy.used}/{policy.retry_limit}"
+        )
+
+
 class LaunchProcess:
     def __init__(self, log_name="default", cmd_raw=None,
                  enable_output=True, multi_log_mode=False, check_status=True,
@@ -443,6 +540,8 @@ class LaunchControlRosNode(Node):
         self.id_type = copy.deepcopy(self.default_id_type)
         self.id_type.update(self.extend_id_type)
         self.robot_config_key_list = list(self.robot_config_dict.keys())
+        self.launch_lock = threading.RLock()
+        self.auto_retry_policies = {}
 
         self.init_home_env()
         self.init_log()
@@ -712,8 +811,19 @@ class LaunchControlRosNode(Node):
                 line_list[j] = delete_excess_space(line_list[j])
             id_type = line_list[0]
             op_type = line_list[1]
-            if op_type != "":
-                self.send_launch_command(id_type, op_type)
+            if op_type == "":
+                continue
+            parsed = parse_auto_launch_line(line_list, self.id_type["CLOSE_ALL"])
+            if parsed["message"]:
+                write_launch_log_and_print(parsed["message"])
+            self.send_launch_command(parsed["launch_id"], parsed["op"])
+            if parsed["retry"] is None:
+                self.auto_retry_policies.pop(parsed["launch_id"], None)
+                continue
+            check_running, retry_limit, interval = parsed["retry"]
+            self.auto_retry_policies[parsed["launch_id"]] = AutoRetryPolicy(
+                parsed["launch_id"], check_running, retry_limit, interval, time.monotonic()
+            )
 
     def add_extend_id(self, id_type=""):
         if len(id_type) == 0:
@@ -769,6 +879,10 @@ class LaunchControlRosNode(Node):
         self.handle_launch(req, LaunchNode.Response())
 
     def handle_launch(self, req: LaunchNode.Request, res: LaunchNode.Response):
+        with self.launch_lock:
+            return self._handle_launch(req, res)
+
+    def _handle_launch(self, req: LaunchNode.Request, res: LaunchNode.Response):
         data_time = time.strftime("[%Y-%m-%d %H:%M:%S]", time.localtime())
         self.launch_message = f"{data_time} [{req.launch_id}] [{req.launch_op}]"
         write_launch_log_and_print(self.launch_message)
@@ -783,6 +897,7 @@ class LaunchControlRosNode(Node):
                     res.success = False
                     res.message = "Todo3"
             elif req.launch_op == OP_TYPE["STOP"]:
+                self.cancel_auto_retry(req.launch_id)
                 if self.extend_launch_dict[req.launch_id].is_run():
                     self.extend_launch_dict[req.launch_id].shutdown()
                     res.success = True
@@ -801,6 +916,8 @@ class LaunchControlRosNode(Node):
 
         elif req.launch_id == self.id_type["CLOSE_ALL"]:
             if req.launch_op == OP_TYPE["START"]:
+                for launch_id in list(self.auto_retry_policies):
+                    self.cancel_auto_retry(launch_id)
                 for launch_id in self.extend_launch_dict.keys():
                     self.extend_launch_dict[launch_id].stop()
                 res.success = True
@@ -824,6 +941,22 @@ class LaunchControlRosNode(Node):
         write_launch_log_and_print(f"[{res.success}] {res.message}\n")
         self.publish_status()
         return res
+
+    def cancel_auto_retry(self, launch_id):
+        policy = self.auto_retry_policies.get(launch_id)
+        if policy is None or not policy.armed:
+            return
+        policy.armed = False
+        write_launch_log_and_print(f"[retry] [{launch_id}] cancelled")
+
+    def tick_auto_retry(self, now=None):
+        if now is None:
+            now = time.monotonic()
+        for policy in self.auto_retry_policies.values():
+            process = self.extend_launch_dict.get(policy.launch_id)
+            if process is None:
+                continue
+            advance_auto_retry(policy, process, now)
 
     def check_launch_error(self):
         data_time = time.strftime("[%Y-%m-%d %H:%M:%S]", time.localtime())
@@ -859,10 +992,12 @@ class LaunchControlRosNode(Node):
             loop_rate.sleep()
             if not rclpy.ok():
                 return
-            self.check_launch_error()
-            self.publish_status()
-            self.load_robot_config()
-            self.load_extend_launch_config()
+            with self.launch_lock:
+                self.check_launch_error()
+                self.tick_auto_retry()
+                self.publish_status()
+                self.load_robot_config()
+                self.load_extend_launch_config()
 
 
 def main(args=None):
