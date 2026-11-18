@@ -129,7 +129,7 @@ ros2 service call /launch_control launch_control_msgs/srv/LaunchNode \
 每行格式如下，虽然扩展名是 `.sh`，但这是管理器解析的数据文件，不能作为 shell 脚本执行或 source：
 
 ```text
-"进程ID", `命令 参数`, 保存日志, 轮换日志, 检查运行状态, 强制结束进程树
+"进程ID", `命令 参数`, 保存日志, 轮换日志, 检查运行状态, 关闭等待秒数
 ```
 
 - 第 1 项：唯一进程 ID，建议使用小写字母、数字和下划线，服务调用时必须匹配。不要使用内置 ID `close_all`。
@@ -137,19 +137,19 @@ ros2 service call /launch_control launch_control_msgs/srv/LaunchNode \
 - 第 3 项：是否将标准输出和错误输出保存到文件，默认 `true`；`false` 时继承管理器输出。
 - 第 4 项：每次重新启动是否保留上一份日志，默认 `false`。设为 `true` 后旧日志加数字后缀；`false` 会覆盖本次管理器会话内该进程的同名日志。第 3 项为 `false` 时不启用轮换。
 - 第 5 项：是否检查运行状态（`check_status`），默认 `true`。设为 `false` 时，两个状态话题均将该条目报告为 `true`；实际启动、停止和异常退出检查仍依据真实进程状态。
-- 第 6 项：停止时是否立即向父进程及后代进程发送 `SIGKILL`（`force_kill`），默认 `false`。默认先发送 `SIGINT`，等待后代进程退出，超时后强杀；父进程也有超时强杀处理。
+- 第 6 项：停止时 `SIGTERM` 阶段的最长等待秒数（`shutdown_timeout`），可不填或留空，默认 `90`。先向该进程所在会话发送 `SIGTERM`，等待这段时间；仍未退出则发送 `SIGKILL`，再等待同样长的时间。值为 `0` 时，`SIGTERM` 阶段不等待，随即强杀，强杀阶段最多再等 90 秒。必须是大于等于 0 的有限数字。写成 `true`、`false` 或其他非法值时，这一整行不会注册，终端和 `launch.log` 会记录 `invalid shutdown timeout`。后面还有字段时，空着的第 6 项也要保留逗号，否则后一项会占到第 6 项的位置。
 
 布尔值推荐统一写为 `true` 或 `false`。例如，已安装相应演示包时可注册：
 
 ```text
-"demo_talker", `ros2 run demo_nodes_cpp talker`, true, true, true, false
-"demo_listener", `ros2 run demo_nodes_py listener`, true, false, true, false
+"demo_talker", `ros2 run demo_nodes_cpp talker`, true, true, true, 90
+"demo_listener", `ros2 run demo_nodes_py listener`, true, false, true
 ```
 
-迁移旧配置时，请将原第五项 `force_kill` 移至第六项，并在第五项补上 `true`。`bk` 的五项配置可直接使用；`open_piper` 不再按名称自动强杀，需要显式配置第六项，例如：
+只写前五项时，第 6 项按 90 秒处理。原先第 6 项写成 `true` 或 `false` 的行需要改成秒数，否则该行不会注册。需要停止后马上强杀时写 `0`，例如：
 
 ```text
-"open_piper", `/bin/bash /绝对路径/start_piper.sh`, true, false, true, true
+"open_piper", `/bin/bash /绝对路径/start_piper.sh`, true, false, true, 0
 ```
 
 解析器按逗号分字段、按空格分命令参数，并移除双引号、反引号和方括号；`#` 后的内容视为注释。它不执行 shell 展开，不支持直接在命令中使用 `$VAR`、`~`、管道、重定向、`&&` 或需要引号保护的空格参数。复杂启动过程应写成独立脚本，再注册 `/bin/bash /绝对路径/start_camera.sh`。
@@ -410,7 +410,7 @@ ros2 interface show launch_control_msgs/srv/LaunchNode
 
 ### 停止请求长时间没有返回
 
-默认向后代进程（逆序）和父进程发送 `SIGINT`，等待后代进程最多 5 秒，强杀残留后再等待最多 3 秒；随后向父进程发送 `SIGTERM` 并等待最多 5 秒，超时强杀后再等待最多 3 秒。第 6 项设为 `true` 时，首轮信号改为 `SIGKILL`。停止服务调用在等待期间会阻塞，需结合业务程序验证退出行为。
+停止时先向子进程会话发送 `SIGTERM`，并等待第 6 项配置的秒数，默认 90 秒。到时仍未退出则发送 `SIGKILL`，再等待同样长的时间。第 6 项为 `0` 时跳过第一段等待并直接强杀，强杀阶段最多再等 90 秒。停止服务调用在等待期间会阻塞。两个阶段结束后仍有进程存活时，本次停止失败，错误信息中包含剩余进程号。
 
 ## 维护说明
 

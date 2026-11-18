@@ -12,8 +12,9 @@ The grouped history integration restores standalone `launch_control_msgs`
 interface names, source cleanup, diagnostics (`4cf7077`), process management
 and launch-failure handling (`1ed8a4f`, `4a07f9a`), and startup environment
 handling (`d843031`). The fifth configuration field, `check_status`, already
-exists in the backup; it is not newly introduced. The sixth field,
-`force_kill`, is new relative to that backup.
+exists in the backup; it is not newly introduced. A sixth field was added
+after that backup, first as `force_kill`. The current source reads it as
+`shutdown_timeout`: seconds to wait after `SIGTERM` before `SIGKILL`, default 90.
 
 Service generation, generated startup script, startup user handling, and their
 documentation remain a separate feature commit, not part of the integration.
