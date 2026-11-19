@@ -29,6 +29,7 @@ AUTO_LAUNCH_CONFIG_NAME = "auto_launch.sh"
 LOG_DIR = ""
 PROCESS_LOG_DIR = ""
 DEFAULT_SHUTDOWN_TIMEOUT = 90
+ROBOT_CONFIG_COMMAND_TIMEOUT = 10
 
 # These must be established before Python/ROS initialization, not hot-reloaded.
 STARTUP_ENV_KEYS = frozenset({
@@ -187,6 +188,167 @@ class ConfigInfo:
     def __init__(self):
         self.config_exist = True
         self.last_config_time = 0
+
+
+_ROBOT_CONFIG_ASSIGNMENT = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
+
+
+def set_robot_config_value(holder, key, value, description, first_log):
+    if key in holder.robot_config_dict and value != holder.robot_config_dict[key]:
+        if first_log:
+            first_log = False
+            write_launch_log_and_print(get_format_date_now())
+        write_launch_log_and_print(
+            " ~ $%s: '%s' --> '%s'" % (
+                key,
+                holder.robot_config_dict[key],
+                value,
+            )
+        )
+    holder.robot_config_dict[key] = value
+    holder.robot_config_description_dict[key] = description
+    os.environ[key] = value
+    return first_log
+
+
+def parse_robot_config_command_assignment(text):
+    # 值里含有 $ 时展开命令替换和变量引用。其它行继续用原来的按空格切分。
+    match = _ROBOT_CONFIG_ASSIGNMENT.match(text.strip())
+    if match is None or "$" not in match.group(2):
+        return None
+    return match.group(1), match.group(2)
+
+
+def _matching_command_substitution(text, start):
+    index = start + 2
+    depth = 1
+    quote = None
+    while index < len(text):
+        char = text[index]
+        if quote is not None:
+            if char == quote:
+                quote = None
+            index += 1
+            continue
+        if char in ("'", '"'):
+            quote = char
+            index += 1
+            continue
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return text[start + 2:index], index + 1
+        index += 1
+    return None
+
+
+def _stop_robot_config_process(process):
+    try:
+        process.kill()
+    except (PermissionError, ProcessLookupError):
+        pass
+    try:
+        process.wait(timeout=1)
+    except subprocess.TimeoutExpired:
+        pass
+    for stream in (process.stdout, process.stderr):
+        if stream is not None and not stream.closed:
+            stream.close()
+
+
+def _run_robot_config_command(script, env, timeout):
+    process = subprocess.Popen(
+        ["sh", "-c", script],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+        stdin=subprocess.DEVNULL,
+    )
+    try:
+        stdout, stderr = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _stop_robot_config_process(process)
+        return None, f"command substitution timed out after {timeout:g}s"
+    if process.returncode != 0:
+        detail = (stderr or "").strip() or f"exit {process.returncode}"
+        return None, f"command substitution failed: {detail}"
+    return (stdout or "").rstrip("\n"), None
+
+
+def _lookup_robot_config_name(name, env):
+    if name not in env:
+        return None, f"unset variable {name}"
+    return env[name], None
+
+
+def _read_robot_config_reference(value, index, env):
+    if value.startswith("$$", index):
+        return "$$", index + 2, None
+    if value.startswith("${", index):
+        closing = value.find("}", index + 2)
+        if closing < 0:
+            return None, index, "unclosed variable reference"
+        name = value[index + 2:closing]
+        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) is None:
+            return None, index, "unclosed variable reference"
+        output, error = _lookup_robot_config_name(name, env)
+        return output, closing + 1, error
+    match = re.match(r"[A-Za-z_][A-Za-z0-9_]*", value[index + 1:])
+    if match is None:
+        return "$", index + 1, None
+    output, error = _lookup_robot_config_name(match.group(0), env)
+    return output, index + 1 + len(match.group(0)), error
+
+
+def expand_robot_config_substitutions(value, env=None, timeout=ROBOT_CONFIG_COMMAND_TIMEOUT):
+    # 整段单引号按字面量保存，不执行其中的 $()。
+    if len(value) >= 2 and value[0] == "'" and value[-1] == "'" and "'" not in value[1:-1]:
+        return value[1:-1], None
+    if len(value) >= 2 and value[0] == '"' and value[-1] == '"' and value.count('"') % 2 == 0:
+        value = value[1:-1]
+    command_env = os.environ if env is None else env
+    parts = []
+    index = 0
+    single_quoted = False
+    while index < len(value):
+        if single_quoted:
+            if value[index] == "'":
+                single_quoted = False
+            else:
+                parts.append(value[index])
+            index += 1
+            continue
+        if value[index] == "'":
+            single_quoted = True
+            index += 1
+            continue
+        if value[index] == '"':
+            index += 1
+            continue
+        if value.startswith("$(", index):
+            found = _matching_command_substitution(value, index)
+            if found is None:
+                return None, "unclosed command substitution"
+            output, error = _run_robot_config_command(found[0], command_env, timeout)
+            if error is not None:
+                return None, error
+            parts.append(output)
+            index = found[1]
+            continue
+        if value[index] == "$":
+            output, index, error = _read_robot_config_reference(value, index, command_env)
+            if error is not None:
+                return None, error
+            parts.append(output)
+            continue
+        parts.append(value[index])
+        index += 1
+    if single_quoted:
+        return None, "unclosed single quote"
+    return "".join(parts), None
 
 
 def parse_shutdown_timeout(value):
@@ -682,6 +844,25 @@ class LaunchControlRosNode(Node):
                 des_list[0] = des_list[0].rstrip(" ")
                 if not des_list[0]:
                     continue
+                command_assignment = parse_robot_config_command_assignment(des_list[0])
+                if command_assignment is not None:
+                    key, raw_value = command_assignment
+                    if key in STARTUP_ENV_KEYS:
+                        write_launch_log_and_print(
+                            "Ignoring startup-only variable " + key
+                            + " in robot_config.bash; configure it before startup and restart the manager."
+                        )
+                        continue
+                    value, error = expand_robot_config_substitutions(raw_value)
+                    if error is not None:
+                        write_launch_log_and_print(
+                            f"invalid robot config value for '{key}': {error}"
+                        )
+                        continue
+                    first_log = set_robot_config_value(
+                        self, key, value, robot_config_description, first_log
+                    )
+                    continue
                 line = des_list[0][des_list[0].rfind(" ") + 1:]
                 line_list = line.split("=")
                 if len(line_list) == 2:
@@ -692,20 +873,9 @@ class LaunchControlRosNode(Node):
                             + " in robot_config.bash; configure it before startup and restart the manager."
                         )
                         continue
-                    if line_list[0] in self.robot_config_dict and line_list[1] != self.robot_config_dict[line_list[0]]:
-                        if first_log:
-                            first_log = False
-                            write_launch_log_and_print(get_format_date_now())
-                        write_launch_log_and_print(
-                            " ~ $%s: '%s' --> '%s'" % (
-                                line_list[0],
-                                self.robot_config_dict[line_list[0]],
-                                line_list[1],
-                            )
-                        )
-                    self.robot_config_dict[line_list[0]] = line_list[1]
-                    self.robot_config_description_dict[line_list[0]] = robot_config_description
-                    os.environ[line_list[0]] = line_list[1]
+                    first_log = set_robot_config_value(
+                        self, line_list[0], line_list[1], robot_config_description, first_log
+                    )
         write_launch_log_and_print("")
 
     def load_extend_launch_config(self):

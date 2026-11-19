@@ -3,3 +3,4 @@
 # -------------------------------------------------------------------------------
 # export ROBOT="333"
 # export RCUTILS_LOGGING_USE_STDOUT=1
+# export PREFIX=$(ros2 pkg prefix demo_nodes_cpp)/share

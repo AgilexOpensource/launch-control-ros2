@@ -161,11 +161,17 @@ ros2 service call /launch_control launch_control_msgs/srv/LaunchNode \
 ```bash
 export ROBOT="333"
 export RCUTILS_LOGGING_USE_STDOUT=1
+export PREFIX=$(ros2 pkg prefix demo_nodes_cpp)/share
+export AAABBB=$ROS_VERSION/config/1.yaml
 ```
 
 管理器约每秒检查文件，并在处理控制请求前重新检查。新启动的子进程继承更新后的环境，已运行的进程需要重启。
 
-此文件同样由简单解析器读取，不是完整 Bash：只使用简单的 `export KEY=value`，避免含空格、额外等号、变量引用或命令替换的值；不要在这里写 `source`。删除配置行不会清除已载入的环境变量，需要重启管理器。ROS 工作空间环境应在启动管理器前 source，或由子进程的独立启动脚本加载。
+此文件由简单解析器读取，不是完整 Bash，不要在这里写 `source`。没有 `$` 的普通值仍是 `export KEY=value`。值里的 `$ROS_VERSION` 和 `${ROS_VERSION}` 会从当前环境替换，名字到 `/` 这类非名字字符为止，只替换一层。双引号里的引用会展开。整段单引号不展开，按去掉外层单引号后的字面量保存。`$$`、单独的 `$` 和反引号保持原样。变量未设置时，这一行不写入，旧值保留，终端和 `launch.log` 会记下这个名字。
+
+值里的 `$(命令)` 会用 `sh -c` 执行，把标准输出去掉末尾换行后填回原处，前后可以有其它文字。命令继承管理器当前环境，同一文件里更早写成功的变量可以被后面的命令或 `$变量` 用到。退出码不是 0、超时或 `$()` 没有闭合时，这一行不写入，已经存在的旧值保留，并记录原因。单次命令最长等待 10 秒。这条命令跑在配置热读取的循环里，慢命令会挡住配置重读和控制请求。
+
+删除配置行不会清除已载入的环境变量，需要重启管理器。ROS 工作空间环境应在启动管理器前 source，或由子进程的独立启动脚本加载。
 
 身份/目录变量（`user/USER/home/HOME/LOGNAME`）、路径变量（`PATH/PYTHONPATH/LD_LIBRARY_PATH/AMENT_PREFIX_PATH/CMAKE_PREFIX_PATH/COLCON_PREFIX_PATH`）、工作空间变量（`LAUNCH_CONTROL_WS/LAUNCH_CONTROL_SETUP`）和已列入代码 `STARTUP_ENV_KEYS` 的 ROS/DDS 初始化变量不允许从此文件加载，发现后记录提示并跳过。它们必须在启动前配置，变更后重启管理器，避免管理器与子进程使用不一致的环境。普通业务变量仍按原规则更新；删除行仍需重启才能清除旧值。
 
