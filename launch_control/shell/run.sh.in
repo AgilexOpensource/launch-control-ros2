@@ -33,7 +33,7 @@ fi
 # Always load this deployment, even if another launch_control is already sourced.
 # shellcheck disable=SC1090
 source "$setup_file" || exit 1
-
+source ~/source.bash || exit 1
 # Resolve through ROS for both entry points; reject another deployment.
 prefix="$(ros2 pkg prefix launch_control)" || exit 1
 if [[ "$(readlink -f "$prefix")" != "$(readlink -f "@CMAKE_INSTALL_PREFIX@")" ]]; then
