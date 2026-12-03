@@ -22,7 +22,5 @@
 # 参数 6: 停止时等待退出的秒数		(可不填或留空，默认 90；0 表示直接强杀)
 # -------------------------------------------------------------------------------
 # Examples:
-# "demo_talker", `ros2 run demo_nodes_cpp talker`
-# "demo_listener", `ros2 run demo_nodes_py listener`, true, false
-
-# "open_piper", `/bin/bash /absolute/path/start_piper.sh`, true, false, true, 0
+"can_health", `/usr/bin/sudo -n /usr/bin/python3 -I -u /opt/can-tools/can_supervisor.py --config /etc/can-tools/can_bus.json`, true, false, true, 10
+"rosboard", `ros2 run rosboard startup`, true, false, true, 10
