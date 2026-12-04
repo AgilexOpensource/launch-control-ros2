@@ -22,5 +22,25 @@
 # 参数 6: 停止时等待退出的秒数		(可不填或留空，默认 90；0 表示直接强杀)
 # -------------------------------------------------------------------------------
 # Examples:
+# ros2 service call /xxx xxx "true"
 "can_health", `/usr/bin/sudo -n /usr/bin/python3 -I -u /opt/can-tools/can_supervisor.py --config /etc/can-tools/can_bus.json`, true, false, true, 10
+"data_capture", `ros2 run data_tools record_mcap.py --ros-args -p useService:=true`, true, false, true, 10
 "rosboard", `ros2 run rosboard startup`, true, false, true, 10
+"start_camera", `ros2 launch camera_bringup camera_bringup.launch.py`, true, false, true, 15
+"start_imu", `ros2 launch imu_bringup imu.launch.py`, true, false, true, 15
+"start_drivers", `ros2 launch lookie_bringup lookie.launch.py`, true, false, true, 15
+"start_control", `ros2 launch lookie_bringup kstone.launch.py debug_port:=7311`, true, false, true, 15
+"start_teleop", `ros2 launch lookie_bringup teleop.launch.py`, true, false, true, 15
+"home", `ros2 service call /trio/kstone/home std_srvs/srv/Trigger {}`, true, false, false, 5
+"home_cancel", `ros2 service call /trio/kstone/home_cancel std_srvs/srv/Trigger {}`, true, false, false, 5
+"reset_head_imu_yaw", `ros2 run hipnuc_imu reset_yaw.sh`, true, false, false, 5
+"paused_control", `ros2 service call /trio/kstone/driver_io std_srvs/srv/SetBool {'data':false}`, true, false, false, 5
+"restore_control", `ros2 service call /trio/kstone/driver_io std_srvs/srv/SetBool {'data':true}`, true, false, false, 5
+"enable_head", `ros2 service call /trio/driver/head/enable std_srvs/srv/SetBool {'data':true}`, true, false, false, 5
+"enable_torso", `ros2 service call /trio/driver/torso/enable std_srvs/srv/SetBool {'data':true}`, true, false, false, 5
+"enable_left_arm", `ros2 service call /trio/driver/left_arm/enable_agx_arm std_srvs/srv/SetBool {'data':true}`, true, false, false, 5
+"enable_right_arm", `ros2 service call /trio/driver/right_arm/enable_agx_arm std_srvs/srv/SetBool {'data':true}`, true, false, false, 5
+"disable_head", `ros2 service call /trio/driver/head/enable std_srvs/srv/SetBool {'data':false}`, true, false, false, 5
+"disable_torso", `ros2 service call /trio/driver/torso/enable std_srvs/srv/SetBool {'data':false}`, true, false, false, 5
+"disable_left_arm", `ros2 service call /trio/driver/left_arm/enable_agx_arm std_srvs/srv/SetBool {'data':false}`, true, false, false, 5
+"disable_right_arm", `ros2 service call /trio/driver/right_arm/enable_agx_arm std_srvs/srv/SetBool {'data':false}`, true, false, false, 5

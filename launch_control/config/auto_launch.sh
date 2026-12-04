@@ -13,5 +13,6 @@
 # -------------------------------------------------------------------------------
 
 # Examples:
-"can_health", "start", true, 3, 1
-#"rosboard", "start"
+"can_health", "start", true, 10, 1
+"rosboard", "start", true, 3, 3
+"data_capture", "start", true, 5, 3
