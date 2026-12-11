@@ -16,3 +16,4 @@
 "can_health", "start", true, 10, 1
 "rosboard", "start", true, 3, 3
 "data_capture", "start", true, 5, 3
+"diagnose_can", "start", true, 10, 3
