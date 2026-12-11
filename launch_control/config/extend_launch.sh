@@ -44,4 +44,4 @@
 "disable_torso", `ros2 service call /lookie/driver/torso/enable std_srvs/srv/SetBool {'data':false}`, true, false, false, 5
 "disable_left_arm", `ros2 service call /lookie/driver/left_arm/enable_agx_arm std_srvs/srv/SetBool {'data':false}`, true, false, false, 5
 "disable_right_arm", `ros2 service call /lookie/driver/right_arm/enable_agx_arm std_srvs/srv/SetBool {'data':false}`, true, false, false, 5
-"diagnose_can", `ros2 launch diagnose_can_ros2 diagnose_can.launch.py`, true, false, true, 15
+"diagnose_can", `ros2 launch diagnose_can_ros2 diagnose_can.launch.py namespace:=lookie`, true, false, true, 15
